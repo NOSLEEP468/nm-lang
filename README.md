@@ -63,6 +63,27 @@ nm ctv
 
 安装位置：`~/.nm/`（解释器在 `~/.nm/lang/`），命令在 `~/.local/bin/nm`。
 
+## 历史版本
+
+每个版本都是一个 GitHub Release，`install.py` 作为附件可以直接下载：
+
+| 版本 | 内容 |
+|---|---|
+| **v1.3.1**（最新） | 更新前校验远端版本与下载内容一致，避免 CDN 缓存装错版本 |
+| v1.3.0 | `NM_UPDATE_BASE` 镜像开关、下载超时放宽到 180s |
+| v1.2.0 | 首个可用版本，修复原安装器的 11 个缺陷 |
+
+全部版本：https://github.com/NOSLEEP468/nm-lang/releases
+
+**装回某个历史版本**（例如 v1.2.0）：
+
+```bash
+curl -fsSLO https://github.com/NOSLEEP468/nm-lang/releases/download/v1.2.0/install.py
+python install.py     # 选 4 全部安装
+```
+
+装回旧版后不要马上跑 `nm ctv`，否则会被自动更新回最新版。
+
 ## 常见问题
 
 **`nm ctv` 提示"无法获取远程版本"**
