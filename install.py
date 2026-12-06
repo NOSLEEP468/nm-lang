@@ -33,7 +33,7 @@ NM_INSTALLER = NM_DIR / "install.py"
 NEWFILE_PY = NM_DIR / "newfile.py"
 RELEASES_PY = NM_DIR / "releases.py"
 VERSION_FILE = NM_DIR / "version.txt"
-CURRENT_VERSION = "1.4.0"
+CURRENT_VERSION = "1.4.1"
 
 # 换成你自己的远程地址
 REMOTE_VERSION_URL = "https://raw.githubusercontent.com/NOSLEEP468/nm-lang/main/version.txt"
@@ -329,6 +329,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -358,6 +359,14 @@ def fetch(url, decode=True):
             with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
                 raw = r.read()
             return raw.decode("utf-8", "replace") if decode else raw
+        except urllib.error.HTTPError as e:
+            # 4xx 是确定性错误（版本不存在等），重试没意义
+            if 400 <= e.code < 500:
+                raise
+            last = e
+            if i + 1 < ATTEMPTS:
+                print("[net] 第 %d 次失败：%s，重试..." % (i + 1, e))
+                time.sleep(3)
         except Exception as e:
             last = e
             if i + 1 < ATTEMPTS:
@@ -433,6 +442,18 @@ def cmd_install(tag):
     print("[install] 下载 %s ...（网络慢时可能要等一两分钟）" % target)
     try:
         text = fetch(url)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            print("[install] 没有 %s 这个版本。" % target)
+            try:
+                tags = [r["tag"] for r in releases()]
+                if tags:
+                    print("[install] 可用版本: " + "  ".join(tags))
+            except Exception:
+                print("[install] 用 nm versions 查看可用版本")
+            return 1
+        print("[install] 下载失败: %s" % e)
+        return 1
     except Exception as e:
         print("[install] 下载失败: %s" % e)
         print("[install] 需要能访问 github.com；也可以 nm versions 看看有哪些版本")

@@ -102,7 +102,8 @@ python ~/.nm/releases.py install v1.4.0
 
 | 版本 | 内容 |
 |---|---|
-| **v1.4.0**（最新） | 新增 `nm versions` 列版本、`nm install v1.2.0` 一键切换 |
+| **v1.4.1**（最新） | 版本不存在时给出可用版本列表；4xx 不再无谓重试 |
+| v1.4.0 | 新增 `nm versions` 列版本、`nm install v1.2.0` 一键切换 |
 | **v1.3.2**（最新） | 修补：`nm new` 不再要求写 `text("...")`（那个括号不加引号会让 bash 报 `syntax error near unexpected token '('`） |
 | v1.3.1 | 更新前校验远端版本与下载内容一致，避免 CDN 缓存装错版本 |
 | v1.3.0 | `NM_UPDATE_BASE` 镜像开关、下载超时放宽到 180s |
