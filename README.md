@@ -29,11 +29,24 @@ source ~/.bashrc
 ```bash
 nm python a.py                 # 用 Python 跑脚本
 nm lang a.nm                   # 跑 NMLang 脚本
-nm new a.txt 10kb text("hi")   # 生成指定大小的文件（支持 b/kb/mb/gb）
+nm new a.txt 10kb hi           # 生成指定大小的文件（支持 b/kb/mb/gb）
 nm --version                   # 版本
 nm ctv                         # 检查并自动更新
 nm install                     # 重新进入安装模式
 ```
+
+### nm new 的几种写法
+
+```bash
+nm new a.txt 10kb hello            # 直接写内容
+nm new a.txt 10kb "hello world"    # 有空格就加引号
+nm new a.txt 10kb 'text("hi")'     # 老写法要保留也行，但必须整体加引号
+nm new a.txt 10kb --text "hi"      # 显式指定
+nm new a.txt 10kb --zeros          # 空文件（稀疏，不占空间）
+```
+
+> 别直接敲 `nm new a.txt 10kb text("hi")`：小括号是 bash 的语法符号，
+> 不加引号会被 shell 拦下，报 `syntax error near unexpected token '('`。
 
 ## NMLang 语法
 
@@ -69,7 +82,8 @@ nm ctv
 
 | 版本 | 内容 |
 |---|---|
-| **v1.3.1**（最新） | 更新前校验远端版本与下载内容一致，避免 CDN 缓存装错版本 |
+| **v1.3.2**（最新） | 修补：`nm new` 不再要求写 `text("...")`（那个括号不加引号会让 bash 报 `syntax error near unexpected token '('`） |
+| v1.3.1 | 更新前校验远端版本与下载内容一致，避免 CDN 缓存装错版本 |
 | v1.3.0 | `NM_UPDATE_BASE` 镜像开关、下载超时放宽到 180s |
 | v1.2.0 | 首个可用版本，修复原安装器的 11 个缺陷 |
 

@@ -32,7 +32,7 @@ NM_RUNNER = BIN_DIR / "nm"
 NM_INSTALLER = NM_DIR / "install.py"
 NEWFILE_PY = NM_DIR / "newfile.py"
 VERSION_FILE = NM_DIR / "version.txt"
-CURRENT_VERSION = "1.3.1"
+CURRENT_VERSION = "1.3.2"
 
 # 换成你自己的远程地址
 REMOTE_VERSION_URL = "https://raw.githubusercontent.com/NOSLEEP468/nm-lang/main/version.txt"
@@ -58,7 +58,7 @@ usage() {
   echo "用法:"
   echo "  nm python X.py                 运行 Python 文件"
   echo "  nm lang X.nm                   运行自制语言文件"
-  echo "  nm new 文件 大小 text(\"内容\") 创建指定大小文件"
+  echo "  nm new 文件 大小 [内容]        创建指定大小文件"
   echo "  nm --version                   显示版本"
   echo "  nm ctv                         检查并自动更新"
   echo "  nm install                     进入安装模式"
@@ -306,8 +306,9 @@ if __name__ == "__main__":
 NEWFILE_SRC = r'''#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-nm new 文件名 大小 text("内容")
-大小支持 b/kb/mb/gb，不区分大小写；不给内容则创建稀疏空文件。
+nm new 文件名 大小 [内容]
+大小支持 b/kb/mb/gb，不区分大小写。
+不给内容则创建稀疏空文件；给 --zeros 效果相同。
 """
 import os
 import re
@@ -316,6 +317,23 @@ import sys
 
 MAX_SIZE = 4 * 1024 ** 3   # 单个文件上限 4GB
 CHUNK = 1024 * 1024        # 每次写 1MB，避免把整个文件塞进内存
+
+USAGE = """用法: nm new 文件名 大小 [内容]
+  大小: b / kb / mb / gb，例如 10kb、2mb
+  内容: 直接写，多个词自动用空格连起来
+
+示例:
+  nm new a.txt 10kb hello
+  nm new a.txt 10kb "hello world"
+  nm new a.txt 10kb 'text("hello")'   <- 带括号时必须加引号
+  nm new a.txt 10kb --text "hello"
+  nm new a.txt 10kb --zeros           <- 生成空文件
+
+注意: 不要直接敲 text("x")，不加引号 bash 会在程序启动前就报
+      syntax error near unexpected token `('
+"""
+
+TEXT_RE = re.compile(r"^text\s*\((.*)\)$", re.S)
 
 
 def parse_size(size):
@@ -327,16 +345,59 @@ def parse_size(size):
     return num * mult
 
 
-def parse_content(args):
-    raw = " ".join(args).strip()
-    m = re.match(r'^text\(\s*"(.*)"\s*\)$', raw)
-    if not m:
-        m = re.match(r"^text\(\s*'(.*)'\s*\)$", raw)
-    if m:
-        return m.group(1)
+def _strip_quotes(raw):
     if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
         return raw[1:-1]
+    if raw[:1] in ("'", '"') or raw[-1:] in ("'", '"'):
+        raise ValueError("引号没有成对: %s" % raw)
     return raw
+
+
+def _unwrap_text(raw):
+    m = TEXT_RE.match(raw)
+    if m:
+        return m.group(1).strip()
+    if raw.startswith("text(") or raw.startswith("text ("):
+        raise ValueError("text() 括号没闭合；也可以直接写内容，例如: nm new a.txt 10kb hello")
+    return raw
+
+
+def parse_content(args):
+    """返回 (content, zeros)。
+
+    支持:
+      内容                     多个词自动连起来
+      "内容" / '内容'          去掉外层引号
+      text("内容") / text(内容) 去掉 text() 包装（要加 shell 引号）
+      --text 内容 / -t 内容     显式指定
+      --zeros / -z             空文件
+    """
+    argv = list(args)
+    explicit = None
+    zeros = False
+    rest = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("--zeros", "-z"):
+            zeros = True
+            i += 1
+            continue
+        if a in ("--text", "-t"):
+            if i + 1 >= len(argv):
+                raise ValueError("--text 后面缺少内容")
+            explicit = argv[i + 1]
+            i += 2
+            continue
+        rest.append(a)
+        i += 1
+
+    if explicit is not None:
+        return explicit, zeros
+    raw = " ".join(rest).strip()
+    if not raw:
+        return "", zeros
+    return _strip_quotes(_unwrap_text(raw)), zeros
 
 
 def free_bytes(directory):
@@ -363,12 +424,19 @@ def write_filled(path, total, content):
 
 def main():
     if len(sys.argv) < 3:
-        print('用法: nm new 文件名 大小 text("内容")')
-        print('示例: nm new a.txt 10kb text("hello")')
+        print(USAGE)
         sys.exit(1)
     fname = sys.argv[1]
     size_str = sys.argv[2]
-    content = parse_content(sys.argv[3:])
+
+    try:
+        content, zeros = parse_content(sys.argv[3:])
+    except ValueError as e:
+        print("[new] %s" % e)
+        sys.exit(1)
+    if zeros and content:
+        print("[new] --zeros 和内容不能同时给")
+        sys.exit(1)
 
     try:
         total = parse_size(size_str)
@@ -393,7 +461,10 @@ def main():
     except OSError as e:
         print("[new] 写入失败: %s" % e)
         sys.exit(1)
+
     print("[new] 已创建 %s，大小 %d 字节" % (fname, os.path.getsize(fname)))
+    if not content:
+        print("[new] 提示: 想填内容就写成 nm new %s %s hello" % (fname, size_str))
 
 
 if __name__ == "__main__":
