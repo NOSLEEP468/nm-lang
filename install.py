@@ -32,8 +32,9 @@ NM_RUNNER = BIN_DIR / "nm"
 NM_INSTALLER = NM_DIR / "install.py"
 NEWFILE_PY = NM_DIR / "newfile.py"
 RELEASES_PY = NM_DIR / "releases.py"
+UPDATE_PY = NM_DIR / "update.py"
 VERSION_FILE = NM_DIR / "version.txt"
-CURRENT_VERSION = "1.4.1"
+CURRENT_VERSION = "1.4.2"
 
 # 换成你自己的远程地址
 REMOTE_VERSION_URL = "https://raw.githubusercontent.com/NOSLEEP468/nm-lang/main/version.txt"
@@ -54,9 +55,6 @@ INSTALLER="@INSTALLER@"
 VERSION_FILE="@VERSION_FILE@"
 CURRENT_VERSION="@VERSION@"
 PY="@PY@"
-REMOTE_VERSION_URL="@RVURL@"
-REMOTE_UPDATE_URL="@RUURL@"
-REMOTE_CONFIGURED="@CONFIGURED@"
 
 usage() {
   echo "nm - 自制语言运行器"
@@ -92,71 +90,6 @@ need_py() {
   fi
 }
 
-check_update() {
-  echo "[ctv] 正在检查新版本..."
-  VURL="$REMOTE_VERSION_URL"
-  IURL="$REMOTE_UPDATE_URL"
-  if [ -n "$NM_UPDATE_BASE" ]; then
-    B="${NM_UPDATE_BASE%/}"
-    VURL="$B/version.txt"
-    IURL="$B/install.py"
-    echo "[ctv] 使用镜像: $B"
-  elif [ "$REMOTE_CONFIGURED" != "1" ]; then
-    echo "[ctv] 更新地址仍是占位符 (yourname/nm-lang)，尚未配置远程更新。"
-    echo "[ctv] 请先修改 install1.py 顶部的 REMOTE_VERSION_URL / REMOTE_UPDATE_URL，"
-    echo "[ctv] 或设置镜像：export NM_UPDATE_BASE=https://你的镜像地址"
-    return 1
-  fi
-  command -v curl >/dev/null 2>&1 || { echo "[ctv] 缺少 curl，请先 pkg install curl"; return 1; }
-  REMOTE_VER=$(curl -fsSL --max-time 20 "$VURL?u=$(date +%s)" 2>/dev/null | tr -d '\r\n ')
-  if [ -z "$REMOTE_VER" ]; then
-    echo "[ctv] 无法获取远程版本，请检查网络或地址。"
-    return 1
-  fi
-  case "$REMOTE_VER" in
-    [0-9]*) : ;;
-    *) echo "[ctv] 远程版本格式异常: $REMOTE_VER"; return 1 ;;
-  esac
-  LOCAL_VER=$(cat "$VERSION_FILE" 2>/dev/null || echo "$CURRENT_VERSION")
-  echo "[ctv] 本地: $LOCAL_VER  远程: $REMOTE_VER"
-  if [ "$REMOTE_VER" = "$LOCAL_VER" ]; then
-    echo "[ctv] 已是最新版本。"
-    return 0
-  fi
-  echo "[ctv] 发现新版本，开始自动更新..."
-  need_py || return 1
-  TMP=$(mktemp) || { echo "[ctv] 无法创建临时文件"; return 1; }
-  if ! curl -fsSL --max-time 180 "$IURL?u=$(date +%s)" -o "$TMP"; then
-    echo "[ctv] 下载更新失败。"
-    rm -f "$TMP"
-    return 1
-  fi
-  # 先校验是不是合法 Python，避免执行半截文件/错误页面
-  if ! "$PY" -m py_compile "$TMP" >/dev/null 2>&1; then
-    echo "[ctv] 下载内容不是有效的 Python 脚本，已放弃更新。"
-    rm -f "$TMP"
-    return 1
-  fi
-  # raw 的 CDN 会缓存约 5 分钟，刚推送的版本可能还取不到；
-  # 若文件里的版本与远端公布的不一致，宁可放弃也不装错版本。
-  GOT_VER=$(grep -m1 '^CURRENT_VERSION = "' "$TMP" 2>/dev/null | sed 's/.*"\([^"]*\)".*/\1/')
-  if [ -n "$GOT_VER" ] && [ "$GOT_VER" != "$REMOTE_VER" ]; then
-    echo "[ctv] 下载到的是 $GOT_VER，远端公布的是 $REMOTE_VER，可能 CDN 还没刷新。"
-    echo "[ctv] 已放弃本次更新，过几分钟再执行 nm ctv。"
-    rm -f "$TMP"
-    return 1
-  fi
-  NM_AUTO_INSTALL=1 "$PY" "$TMP"
-  RC=$?
-  rm -f "$TMP"
-  if [ $RC -eq 0 ]; then
-    echo "[ctv] 更新完成。"
-  else
-    echo "[ctv] 更新失败。"
-    return 1
-  fi
-}
-
 case "$1" in
   --version|-v)
     show_version
@@ -168,10 +101,9 @@ case "$1" in
     usage
     exit 1
     ;;
-  ctv)
-    # check_update 会重写本脚本自身；bash 是边读边执行的，
-    # 所以更新完必须立刻退出，否则会从新文件的错位处继续读到垃圾命令。
-    check_update; exit $?
+  ctv|update)
+    need_py || exit 1
+    exec "$PY" "$NM_DIR/update.py" "$@"
     ;;
   new)
     shift
@@ -318,6 +250,309 @@ def main():
 if __name__ == "__main__":
     main()
 '''
+
+UPDATE_SRC = r'''#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""nm ctv —— 带动画的自动更新（由 install1.py 生成）"""
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unicodedata
+import urllib.error
+import urllib.request
+
+VURL = "@RVURL@"
+IURL = "@RUURL@"
+CONFIGURED = "@CONFIGURED@" == "1"
+NM_DIR = "@NM_DIR@"
+VERSION_FILE = "@VERSION_FILE@"
+
+TIMEOUT = 120
+ATTEMPTS = 3
+GLOBE = ("🌍", "🌎", "🌏", "🌎")
+FULL, EMPTY = "█", "░"
+
+TTY = sys.stdout.isatty() and os.environ.get("NM_ANIM", "1") != "0"
+COLORS = {"reset": "\x1b[0m", "bold": "\x1b[1m", "dim": "\x1b[2m",
+          "green": "\x1b[32m", "cyan": "\x1b[36m", "yellow": "\x1b[33m",
+          "red": "\x1b[31m"}
+CLEAR = "\x1b[2K\r" if TTY else ""
+if not TTY:
+    COLORS = {k: "" for k in COLORS}
+
+
+def paint(text, color=""):
+    if not color or not TTY:
+        return text
+    return COLORS[color] + text + COLORS["reset"]
+
+
+def dwidth(text):
+    w = 0
+    for ch in text:
+        w += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+    return w
+
+
+def say(text=""):
+    sys.stdout.write(text + "\n")
+    sys.stdout.flush()
+
+
+def live(text):
+    sys.stdout.write(CLEAR + text)
+    sys.stdout.flush()
+
+
+def human(n):
+    if not n or n <= 0:
+        return "0 B"
+    f = float(n)
+    for unit in ("B", "KB", "MB", "GB"):
+        if f < 1024 or unit == "GB":
+            return ("%d %s" % (f, unit)) if unit == "B" else ("%.1f %s" % (f, unit))
+        f /= 1024.0
+
+
+def read_local():
+    try:
+        with open(VERSION_FILE, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def write_version(text):
+    with open(VERSION_FILE, "w", encoding="utf-8") as f:
+        f.write(text.strip() + "\n")
+
+
+def fetch(url, on_chunk=None):
+    last = None
+    for attempt in range(ATTEMPTS):
+        try:
+            req = urllib.request.Request(url, headers={
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "nm-updater",
+                "Cache-Control": "no-cache",
+            })
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+                total = int(resp.headers.get("Content-Length") or 0)
+                buf = bytearray()
+                reader = getattr(resp, "read1", resp.read)
+                while True:
+                    chunk = reader(8192)
+                    if not chunk:
+                        break
+                    buf += chunk
+                    if on_chunk:
+                        on_chunk(len(buf), total)
+                return bytes(buf)
+        except urllib.error.HTTPError as exc:
+            if 400 <= exc.code < 500:
+                raise
+            last = exc
+        except Exception as exc:
+            last = exc
+        if attempt + 1 < ATTEMPTS:
+            time.sleep(2)
+    raise last
+
+
+def signboard(title, lines):
+    rows = [title] + list(lines)
+    inner = max(dwidth(r) for r in rows) + 2
+    say(paint("  ┌" + "─" * inner + "┐", "cyan"))
+    for i, row in enumerate(rows):
+        pad = inner - dwidth(row) - 1
+        text = row + " " * max(0, pad)
+        if i == 0:
+            say(paint("  │ ", "cyan") + paint(text, "bold") + paint("│", "cyan"))
+        else:
+            say(paint("  │ ", "cyan") + text + paint("│", "cyan"))
+    say(paint("  └" + "─" * inner + "┘", "cyan"))
+
+
+def progress_line(tag, done, total, width=20):
+    if total:
+        frac = min(1.0, done / float(total))
+        filled = int(frac * width)
+        body = paint(FULL * filled, "cyan") + paint(EMPTY * (width - filled), "dim")
+        right = "%3d%%  %s / %s" % (int(frac * 100), human(done), human(total))
+    else:
+        pos = int(done / 4096.0) % max(1, width - 4)
+        cells = [EMPTY] * width
+        for k in range(4):
+            if 0 <= pos + k < width:
+                cells[pos + k] = FULL
+        body = paint("".join(cells), "cyan")
+        right = "%s" % human(done)
+    return "  %-9s [%s] %s" % (tag, body, paint(right, "dim"))
+
+
+def done_line(tag, note="完成"):
+    return "  %-9s [%s] %s" % (tag, paint(FULL * 20, "cyan"), paint(note, "dim"))
+
+
+def _run_animated(label, fn, render):
+    if not TTY:
+        say("  %s ..." % label)
+        return fn()
+    box, done = {}, {"v": False}
+
+    def runner():
+        try:
+            box["v"] = fn()
+        except BaseException as exc:
+            box["e"] = exc
+        done["v"] = True
+
+    threading.Thread(target=runner, daemon=True).start()
+    start = time.time()
+    i = 0
+    while not done["v"]:
+        live(render(i, time.time() - start, label))
+        i += 1
+        time.sleep(0.18)
+    sys.stdout.write(CLEAR)
+    sys.stdout.flush()
+    if "e" in box:
+        raise box["e"]
+    return box["v"]
+
+
+def spin(label, fn):
+    def render(i, elapsed, _label):
+        return "  %s  %s %s" % (GLOBE[i % len(GLOBE)], _label,
+                                paint("%.1fs" % elapsed, "dim"))
+    return _run_animated(label, fn, render)
+
+
+def bounce(label, fn):
+    def render(i, elapsed, _label):
+        width, span = 20, 6
+        pos = int(i * 1.5) % (2 * (width - span))
+        pos = pos if pos <= width - span else 2 * (width - span) - pos
+        cells = [EMPTY] * width
+        for k in range(span):
+            if 0 <= pos + k < width:
+                cells[pos + k] = FULL
+        return "  %-9s [%s]" % (_label, paint("".join(cells), "cyan"))
+    return _run_animated(label, fn, render)
+
+
+def main():
+    local = read_local()
+    say()
+
+    if not CONFIGURED:
+        say(paint("  ✘ 还没配置远程更新地址", "red"))
+        say("    改 install1.py 顶部的 REMOTE_VERSION_URL / REMOTE_UPDATE_URL，")
+        say("    或设置镜像：export NM_UPDATE_BASE=https://你的镜像地址")
+        return 1
+
+    vurl, iurl = VURL, IURL
+    base = os.environ.get("NM_UPDATE_BASE", "").strip().rstrip("/")
+    if base:
+        vurl = base + "/version.txt"
+        iurl = base + "/install.py"
+        say(paint("  使用镜像 %s" % base, "dim"))
+
+    try:
+        remote = spin("加载互联网，检查新版本",
+                      lambda: fetch(vurl).decode("utf-8", "replace").strip())
+    except Exception as exc:
+        say(paint("  ✘ 检查更新失败：%s" % exc, "red"))
+        say("    检查网络，或设置镜像：export NM_UPDATE_BASE=...")
+        return 1
+
+    if not remote:
+        say(paint("  ✘ 远端版本号为空，放弃更新", "red"))
+        return 1
+
+    if local == remote:
+        signboard("版本检查", ["当前版本  %s" % (local or "未知"),
+                               "远端版本  %s" % remote])
+        say("  " + paint("✔ 已是最新版本", "green"))
+        say()
+        return 0
+
+    signboard("版本更新", ["本地版本  %s" % (local or "未知"),
+                           "远端版本  %s" % remote])
+
+    def on_chunk(done, total):
+        live(progress_line("更新版本", done, total))
+
+    try:
+        blob = fetch(iurl, on_chunk=on_chunk if TTY else None)
+    except Exception as exc:
+        sys.stdout.write(CLEAR)
+        say(paint("  ✘ 下载失败：%s" % exc, "red"))
+        return 1
+    if TTY:
+        sys.stdout.write("\n")
+        sys.stdout.flush()
+    else:
+        say(progress_line("更新版本", len(blob), len(blob)))
+    say("  " + paint("✔ 已下载 %s" % human(len(blob)), "green"))
+
+    text = blob.decode("utf-8", "replace")
+    match = re.search(r'^CURRENT_VERSION = "([^"]+)"', text, re.M)
+    if not match:
+        say(paint("  ✘ 下载内容不是安装器，已放弃", "red"))
+        return 1
+    if match.group(1) != remote:
+        say(paint("  ✘ 版本不一致：远端公布 %s，文件是 %s" % (remote, match.group(1)), "red"))
+        say("    GitHub 的 CDN 可能还没刷新，过几分钟再试")
+        return 1
+
+    fd, tmp = tempfile.mkstemp(suffix=".py")
+    os.close(fd)
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        env = dict(os.environ, NM_AUTO_INSTALL="1")
+
+        def do_install():
+            return subprocess.run([sys.executable, tmp], env=env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+        proc = bounce("安装新版本", do_install)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+    if proc.returncode != 0:
+        say(paint("  ✘ 安装失败（返回 %d）" % proc.returncode, "red"))
+        lines = (proc.stdout or b"").decode("utf-8", "replace").strip().splitlines()[-6:]
+        for line in lines:
+            say("    " + line)
+        return 1
+
+    try:
+        write_version(remote)
+    except OSError as exc:
+        say(paint("  ⚠ 写入版本号失败：%s" % exc, "yellow"))
+
+    say(done_line("安装新版本"))
+    say()
+    if local:
+        say("  " + paint("✔ 更新完成  %s → %s" % (local, remote), "green"))
+    else:
+        say("  " + paint("✔ 更新完成  %s" % remote, "green"))
+    say("  " + paint("重开终端或执行 source ~/.bashrc", "dim"))
+    say()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())'''
 
 RELEASES_SRC = r'''#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
@@ -901,6 +1136,14 @@ def install_nm():
     RELEASES_PY.write_text(script_releases, encoding="utf-8")
     RELEASES_PY.chmod(0o755)
     print(f"[OK] 版本管理: {RELEASES_PY}")
+
+    script_update = UPDATE_SRC
+    for token, value in tokens.items():
+        script_update = script_update.replace(token, value)
+
+    UPDATE_PY.write_text(script_update, encoding="utf-8")
+    UPDATE_PY.chmod(0o755)
+    print(f"[OK] 更新器: {UPDATE_PY}")
 
     install_self()
     write_version()
