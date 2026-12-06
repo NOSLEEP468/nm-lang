@@ -31,6 +31,9 @@ nm python a.py                 # 用 Python 跑脚本
 nm lang a.nm                   # 跑 NMLang 脚本
 nm new a.txt 10kb hi           # 生成指定大小的文件（支持 b/kb/mb/gb）
 nm --version                   # 版本
+nm versions                    # 列出所有已发布版本
+nm install v1.2.0              # 一键切换到某个版本
+nm install latest              # 回到最新版
 nm ctv                         # 检查并自动更新
 nm install                     # 重新进入安装模式
 ```
@@ -76,12 +79,30 @@ nm ctv
 
 安装位置：`~/.nm/`（解释器在 `~/.nm/lang/`），命令在 `~/.local/bin/nm`。
 
+## 版本切换
+
+```bash
+nm versions              # 看有哪些版本
+nm install v1.2.0        # 切过去
+nm install latest        # 切回最新
+```
+
+切换后 `nm --version` 显示的就是目标版本。**注意**：切到旧版后别跑 `nm ctv`，
+它会把你升回最新版。
+
+如果切到的旧版本身还没有 `nm versions`（v1.4.0 之前的版本都没有），用这个兜底：
+
+```bash
+python ~/.nm/releases.py install v1.4.0
+```
+
 ## 历史版本
 
 每个版本都是一个 GitHub Release，`install.py` 作为附件可以直接下载：
 
 | 版本 | 内容 |
 |---|---|
+| **v1.4.0**（最新） | 新增 `nm versions` 列版本、`nm install v1.2.0` 一键切换 |
 | **v1.3.2**（最新） | 修补：`nm new` 不再要求写 `text("...")`（那个括号不加引号会让 bash 报 `syntax error near unexpected token '('`） |
 | v1.3.1 | 更新前校验远端版本与下载内容一致，避免 CDN 缓存装错版本 |
 | v1.3.0 | `NM_UPDATE_BASE` 镜像开关、下载超时放宽到 180s |

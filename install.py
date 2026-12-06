@@ -31,14 +31,19 @@ NM_LANG_DIR = NM_DIR / "lang"
 NM_RUNNER = BIN_DIR / "nm"
 NM_INSTALLER = NM_DIR / "install.py"
 NEWFILE_PY = NM_DIR / "newfile.py"
+RELEASES_PY = NM_DIR / "releases.py"
 VERSION_FILE = NM_DIR / "version.txt"
-CURRENT_VERSION = "1.3.2"
+CURRENT_VERSION = "1.4.0"
 
 # 换成你自己的远程地址
 REMOTE_VERSION_URL = "https://raw.githubusercontent.com/NOSLEEP468/nm-lang/main/version.txt"
 REMOTE_UPDATE_URL = "https://raw.githubusercontent.com/NOSLEEP468/nm-lang/main/install.py"
 # 地址里若还有 yourname 这类占位符，就视为没配置远程更新
 REMOTE_CONFIGURED = "yourname" not in REMOTE_VERSION_URL
+
+# 版本列表/历史版本下载（GitHub Releases）
+RELEASES_API_URL = "https://api.github.com/repos/NOSLEEP468/nm-lang/releases"
+RELEASES_DOWNLOAD_URL = "https://github.com/NOSLEEP468/nm-lang/releases/download"
 
 NM_TEMPLATE = r'''#!@BASH@
 # nm - 自制语言运行器（由 install1.py 生成）
@@ -61,7 +66,9 @@ usage() {
   echo "  nm new 文件 大小 [内容]        创建指定大小文件"
   echo "  nm --version                   显示版本"
   echo "  nm ctv                         检查并自动更新"
+  echo "  nm versions                    列出所有已发布版本"
   echo "  nm install                     进入安装模式"
+  echo "  nm install v1.2.0              切换到指定版本"
 }
 
 show_version() {
@@ -189,9 +196,18 @@ case "$1" in
     need_py || exit 1
     exec "$PY" "$LANG_DIR/nmlang.py" "$@"
     ;;
-  install)
+  versions|ver|list)
     need_py || exit 1
-    exec "$PY" "$INSTALLER"
+    exec "$PY" "$NM_DIR/releases.py" list
+    ;;
+  install)
+    shift
+    if [ $# -eq 0 ]; then
+      need_py || exit 1
+      exec "$PY" "$INSTALLER"
+    fi
+    need_py || exit 1
+    exec "$PY" "$NM_DIR/releases.py" install "$@"
     ;;
   *)
     usage
@@ -301,6 +317,188 @@ def main():
 
 if __name__ == "__main__":
     main()
+'''
+
+RELEASES_SRC = r'''#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""nm versions / nm install <版本> 的实现（由 install1.py 生成）"""
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+API = "@API@"
+DOWNLOAD = "@DOWNLOAD@"
+NM_DIR = Path("@NM_DIR@")
+VERSION_FILE = Path("@VERSION_FILE@")
+TIMEOUT = 120      # 移动网络下 GitHub 可能很慢
+ATTEMPTS = 3
+
+
+def current_version():
+    try:
+        return VERSION_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def fetch(url, decode=True):
+    last = None
+    for i in range(ATTEMPTS):
+        try:
+            req = urllib.request.Request(url, headers={
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "nm-version-tool",
+            })
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+                raw = r.read()
+            return raw.decode("utf-8", "replace") if decode else raw
+        except Exception as e:
+            last = e
+            if i + 1 < ATTEMPTS:
+                print("[net] 第 %d 次失败：%s，重试..." % (i + 1, e))
+                time.sleep(3)
+    raise last
+
+
+def releases():
+    data = json.loads(fetch(API))
+    out = []
+    for r in data:
+        if r.get("draft"):
+            continue
+        out.append({
+            "tag": r["tag_name"],
+            "date": (r.get("published_at") or "")[:10],
+            "prerelease": bool(r.get("prerelease")),
+        })
+    return out
+
+
+def cmd_list():
+    cur = current_version()
+    print("当前版本: %s" % (cur or "未知"))
+    try:
+        rs = releases()
+    except Exception as e:
+        print("[versions] 无法获取版本列表: %s" % e)
+        print("[versions] 需要能访问 api.github.com")
+        return 1
+    if not rs:
+        print("[versions] 远端还没有发布任何版本")
+        return 1
+    print()
+    for i, r in enumerate(rs):
+        tags = []
+        if i == 0 and not r["prerelease"]:
+            tags.append("最新")
+        if r["prerelease"]:
+            tags.append("预发布")
+        if r["tag"].lstrip("vV") == cur:
+            tags.append("当前")
+        print("  %-8s %-6s %s" % (r["tag"], r["date"], "  ".join(tags)))
+    print()
+    print("切换版本 : nm install v1.2.0")
+    print("回到最新 : nm install latest")
+    return 0
+
+
+def resolve(tag):
+    t = tag.strip()
+    if t.lower() in ("latest", "newest", "last"):
+        try:
+            return json.loads(fetch(API + "/latest"))["tag_name"]
+        except Exception as e:
+            print("[install] 无法确定最新版本: %s" % e)
+            return None
+    return t if t.lower().startswith("v") else "v" + t
+
+
+def cmd_install(tag):
+    target = resolve(tag)
+    if not target:
+        return 1
+    want = target.lstrip("vV")
+    cur = current_version()
+    if want == cur:
+        print("[install] 当前已经是 %s 了。" % cur)
+        return 0
+
+    url = "%s/%s/install.py" % (DOWNLOAD, target)
+    print("[install] 下载 %s ...（网络慢时可能要等一两分钟）" % target)
+    try:
+        text = fetch(url)
+    except Exception as e:
+        print("[install] 下载失败: %s" % e)
+        print("[install] 需要能访问 github.com；也可以 nm versions 看看有哪些版本")
+        return 1
+
+    m = re.search(r'^CURRENT_VERSION = "([^"]+)"', text, re.M)
+    if not m:
+        print("[install] 下载到的不是安装器，已放弃")
+        return 1
+    if m.group(1) != want:
+        print("[install] 版本不符：想要 %s，文件是 %s，已放弃" % (want, m.group(1)))
+        return 1
+
+    fd, tmp = tempfile.mkstemp(suffix=".py")
+    os.close(fd)
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        print("[install] 安装 %s ..." % target)
+        r = subprocess.run([sys.executable, tmp],
+                           env=dict(os.environ, NM_AUTO_INSTALL="1"))
+        if r.returncode != 0:
+            print("[install] 安装脚本失败，返回 %d" % r.returncode)
+            return 1
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+    # 旧版安装器写版本号是“只升不降”，这里强制写回目标版本
+    try:
+        VERSION_FILE.write_text(want + "\n", encoding="utf-8")
+    except OSError as e:
+        print("[install] 写入版本号失败: %s" % e)
+
+    print()
+    print("[install] 已切换到 %s" % target)
+    print("[install] nm --version 确认；nm ctv 会升回最新版")
+    print("[install] 若切到了没有 nm versions 的旧版，可用：")
+    print("[install]   python %s/releases.py install <版本>" % NM_DIR)
+    return 0
+
+
+def cmd_here():
+    print(current_version())
+    return 0
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] in ("list", "ls", "versions"):
+        return cmd_list()
+    if args[0] == "current":
+        return cmd_here()
+    if args[0] == "install":
+        if len(args) < 2:
+            print("用法: nm install <版本>，例如 nm install v1.2.0 / nm install latest")
+            return 1
+        return cmd_install(args[1])
+    print("用法: nm versions | nm install <版本>")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
 '''
 
 NEWFILE_SRC = r'''#!/usr/bin/env python3
@@ -463,7 +661,7 @@ def main():
         sys.exit(1)
 
     print("[new] 已创建 %s，大小 %d 字节" % (fname, os.path.getsize(fname)))
-    if not content:
+    if not content and not zeros:
         print("[new] 提示: 想填内容就写成 nm new %s %s hello" % (fname, size_str))
 
 
@@ -650,7 +848,7 @@ def install_nm():
     ensure_dirs()
 
     script = NM_TEMPLATE
-    for token, value in {
+    tokens = {
         "@BASH@": bash_cmd(),
         "@NM_DIR@": str(NM_DIR),
         "@INSTALLER@": str(NM_INSTALLER),
@@ -661,8 +859,15 @@ def install_nm():
         "@RVURL@": REMOTE_VERSION_URL,
         "@RUURL@": REMOTE_UPDATE_URL,
         "@CONFIGURED@": "1" if REMOTE_CONFIGURED else "0",
-    }.items():
+        "@API@": RELEASES_API_URL,
+        "@DOWNLOAD@": RELEASES_DOWNLOAD_URL,
+    }
+    for token, value in tokens.items():
         script = script.replace(token, value)
+
+    script_releases = RELEASES_SRC
+    for token, value in tokens.items():
+        script_releases = script_releases.replace(token, value)
 
     NM_RUNNER.write_text(script, encoding="utf-8")
     NM_RUNNER.chmod(0o755)
@@ -671,6 +876,10 @@ def install_nm():
     NEWFILE_PY.write_text(NEWFILE_SRC, encoding="utf-8")
     NEWFILE_PY.chmod(0o755)
     print(f"[OK] nm new 解析器: {NEWFILE_PY}")
+
+    RELEASES_PY.write_text(script_releases, encoding="utf-8")
+    RELEASES_PY.chmod(0o755)
+    print(f"[OK] 版本管理: {RELEASES_PY}")
 
     install_self()
     write_version()
