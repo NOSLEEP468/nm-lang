@@ -1,8 +1,21 @@
 # nm-lang
 
-自制语言 **NMLang** 的最小编译/解释环境，以及 `nm` 命令行工具。全部由 `install.py` 一键安装到 Termux。
+自制语言 **NMLang** 的运行环境，外加一个 `nm` 命令行工具。装到 Termux 里，几分钟搞定。
+（Android 手机 + Termux，无需 root）
 
-## 安装
+## 一键安装
+
+```bash
+pkg install -y curl
+curl -fsSLO https://raw.githubusercontent.com/NOSLEEP468/nm-lang/main/install.sh
+bash install.sh
+source ~/.bashrc
+nm --version
+```
+
+装完就有 `nm` 命令了。
+
+## 手动安装
 
 ```bash
 pkg install python curl
@@ -49,3 +62,30 @@ nm ctv
 镜像目录里需要同样有 `version.txt` 和 `install.py`。
 
 安装位置：`~/.nm/`（解释器在 `~/.nm/lang/`），命令在 `~/.local/bin/nm`。
+
+## 常见问题
+
+**`nm ctv` 提示"无法获取远程版本"**
+国内容易连不上 `raw.githubusercontent.com`。设一个镜像即可，不用改代码：
+
+```bash
+export NM_UPDATE_BASE=https://你的镜像地址
+```
+
+镜像目录里需要放同样的 `version.txt` 和 `install.py`。
+
+**更新后版本号没变**
+GitHub 的 raw 有约 5 分钟 CDN 缓存，刚推的版本可能还取不到。脚本检测到"下载到的版本 ≠ 远端公布的版本"会拒绝安装，过几分钟再 `nm ctv` 即可。
+
+**卸载**
+
+```bash
+rm -rf ~/.nm ~/.local/bin/nm
+# 再把 ~/.bashrc 里那行 export PATH=... 删掉
+```
+
+## 说明
+
+- 安装位置：`~/.nm/`（解释器在 `~/.nm/lang/`），命令在 `~/.local/bin/nm`
+- 不会读取手机里的任何个人文件，只写上述几个目录，以及 `~/.bashrc` 里加一行 PATH
+- 许可证：MIT
