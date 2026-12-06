@@ -35,5 +35,17 @@ print 1 + 2 * 3
 
 ## 自更新
 
-`nm ctv` 会读取本仓库的 `version.txt`，发现新版本就下载 `install.py` 校验后执行。
+`nm ctv` 会读取本仓库的 `version.txt`，发现新版本就下载 `install.py`，先用
+`py_compile` 校验，通过后才执行。更新完脚本会立刻退出（避免 bash 读到被重写的自身）。
+
+如果手机访问不了 `raw.githubusercontent.com`，可以换镜像，不用改代码：
+
+```bash
+export NM_UPDATE_BASE=https://某个镜像地址     # 临时
+# 或写进 ~/.bashrc 永久生效
+nm ctv
+```
+
+镜像目录里需要同样有 `version.txt` 和 `install.py`。
+
 安装位置：`~/.nm/`（解释器在 `~/.nm/lang/`），命令在 `~/.local/bin/nm`。

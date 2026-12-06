@@ -87,13 +87,21 @@ need_py() {
 
 check_update() {
   echo "[ctv] 正在检查新版本..."
-  if [ "$REMOTE_CONFIGURED" != "1" ]; then
+  VURL="$REMOTE_VERSION_URL"
+  IURL="$REMOTE_UPDATE_URL"
+  if [ -n "$NM_UPDATE_BASE" ]; then
+    B="${NM_UPDATE_BASE%/}"
+    VURL="$B/version.txt"
+    IURL="$B/install.py"
+    echo "[ctv] 使用镜像: $B"
+  elif [ "$REMOTE_CONFIGURED" != "1" ]; then
     echo "[ctv] 更新地址仍是占位符 (yourname/nm-lang)，尚未配置远程更新。"
-    echo "[ctv] 请先修改 install1.py 顶部的 REMOTE_VERSION_URL / REMOTE_UPDATE_URL。"
+    echo "[ctv] 请先修改 install1.py 顶部的 REMOTE_VERSION_URL / REMOTE_UPDATE_URL，"
+    echo "[ctv] 或设置镜像：export NM_UPDATE_BASE=https://你的镜像地址"
     return 1
   fi
   command -v curl >/dev/null 2>&1 || { echo "[ctv] 缺少 curl，请先 pkg install curl"; return 1; }
-  REMOTE_VER=$(curl -fsSL --max-time 15 "$REMOTE_VERSION_URL" 2>/dev/null | tr -d '\r\n ')
+  REMOTE_VER=$(curl -fsSL --max-time 20 "$VURL" 2>/dev/null | tr -d '\r\n ')
   if [ -z "$REMOTE_VER" ]; then
     echo "[ctv] 无法获取远程版本，请检查网络或地址。"
     return 1
@@ -111,7 +119,7 @@ check_update() {
   echo "[ctv] 发现新版本，开始自动更新..."
   need_py || return 1
   TMP=$(mktemp) || { echo "[ctv] 无法创建临时文件"; return 1; }
-  if ! curl -fsSL --max-time 60 "$REMOTE_UPDATE_URL" -o "$TMP"; then
+  if ! curl -fsSL --max-time 180 "$IURL" -o "$TMP"; then
     echo "[ctv] 下载更新失败。"
     rm -f "$TMP"
     return 1
