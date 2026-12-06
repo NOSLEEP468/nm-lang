@@ -101,6 +101,32 @@ nm ctv
 
 安装位置：`~/.nm/`（解释器在 `~/.nm/lang/`），命令在 `~/.local/bin/nm`。
 
+## 局域网网页 `nm lanw`
+
+把手机变成一个局域网小网站，同一 WiFi 下的电脑/别的手机都能打开：
+
+```bash
+nm lanw cd /sdcard/Download/index.html    # 指定要显示的页面
+nm lanw                                   # 启动，打印 http://192.168.x.x:8080
+```
+
+- 页面同目录的图片 / CSS / JS 会一起被提供
+- `nm lanw port 9000` 换端口，`nm lanw url` 打印地址，`nm lanw stop` 停止
+- 前台运行，Ctrl+C 也能停
+
+## 看图片和视频 `nm pv`
+
+```bash
+nm pv al                              # 申请摄像头 + 存储（图片视频）权限
+nm pv dp cd /sdcard/DCIM/a.jpg        # 终端里显示图片，看完自动清除
+nm pv dp cd /sdcard/Download/a.mp4    # 终端里播放视频，播完自动清除
+```
+
+- 用 `▀` 半块字符 + 真彩色渲染，按终端宽度自适应
+- 图片默认停留 3 秒（`--hold 5`），`--keep` 不清屏，`--open` 用系统看图器
+- 视频 `--fps 12` 调帧率、`--limit 20` 只放 20 秒
+- 需要 ffmpeg：`pkg install ffmpeg`；没装会自动退回系统查看器
+
 ## 版本切换
 
 ```bash
@@ -124,7 +150,8 @@ python ~/.nm/releases.py install v1.4.0
 
 | 版本 | 内容 |
 |---|---|
-| **v1.4.2**（最新） | `nm ctv` 换成动画版：转地球检查版本 → 告示牌 → 进度条 → 绿色「更新完成」 |
+| **v1.4.5**（最新） | 新增 `nm lanw` 局域网网页、`nm pv` 权限申请与终端内看图看视频 |
+| v1.4.2 | `nm ctv` 换成动画版：转地球检查版本 → 告示牌 → 进度条 → 绿色「更新完成」 |
 | v1.4.1 | 版本不存在时给出可用版本列表；4xx 不再无谓重试 |
 | v1.4.0 | 新增 `nm versions` 列版本、`nm install v1.2.0` 一键切换 |
 | **v1.3.2**（最新） | 修补：`nm new` 不再要求写 `text("...")`（那个括号不加引号会让 bash 报 `syntax error near unexpected token '('`） |

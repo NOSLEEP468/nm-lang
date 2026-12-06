@@ -33,8 +33,10 @@ NM_INSTALLER = NM_DIR / "install.py"
 NEWFILE_PY = NM_DIR / "newfile.py"
 RELEASES_PY = NM_DIR / "releases.py"
 UPDATE_PY = NM_DIR / "update.py"
+LAN_PY = NM_DIR / "lan.py"
+PV_PY = NM_DIR / "pv.py"
 VERSION_FILE = NM_DIR / "version.txt"
-CURRENT_VERSION = "1.4.2"
+CURRENT_VERSION = "1.4.5"
 
 # 换成你自己的远程地址
 REMOTE_VERSION_URL = "https://raw.githubusercontent.com/NOSLEEP468/nm-lang/main/version.txt"
@@ -62,11 +64,16 @@ usage() {
   echo "  nm python X.py                 运行 Python 文件"
   echo "  nm lang X.nm                   运行自制语言文件"
   echo "  nm new 文件 大小 [内容]        创建指定大小文件"
-  echo "  nm --version                   显示版本"
-  echo "  nm ctv                         检查并自动更新"
+  echo "  nm lanw                        局域网服务（对外提供网页）"
+  echo "  nm lanw cd x.html              配置要显示的网页"
+  echo "  nm pv al                       申请摄像头 / 存储权限"
+  echo "  nm pv dp cd x.jpg              终端里显示图片（看完即消失）"
+  echo "  nm pv dp cd x.mp4              终端里播放视频（播完即消失）"
   echo "  nm versions                    列出所有已发布版本"
   echo "  nm install                     进入安装模式"
   echo "  nm install v1.2.0              切换到指定版本"
+  echo "  nm ctv                         检查并自动更新"
+  echo "  nm --version                   显示版本"
 }
 
 show_version() {
@@ -127,6 +134,16 @@ case "$1" in
     fi
     need_py || exit 1
     exec "$PY" "$LANG_DIR/nmlang.py" "$@"
+    ;;
+  lanw|lan)
+    shift
+    need_py || exit 1
+    exec "$PY" "$NM_DIR/lan.py" "$@"
+    ;;
+  pv)
+    shift
+    need_py || exit 1
+    exec "$PY" "$NM_DIR/pv.py" "$@"
     ;;
   versions|ver|list)
     need_py || exit 1
@@ -250,6 +267,617 @@ def main():
 if __name__ == "__main__":
     main()
 '''
+
+LAN_SRC = r'''#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""nm lanw —— 在局域网里用手机对外提供网页（由 install1.py 生成）"""
+import json
+import os
+import signal
+import socket
+import sys
+import threading
+import time
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+try:
+    sys.stdout.reconfigure(line_buffering=True)
+except Exception:
+    pass
+
+NM_DIR = Path("@NM_DIR@")
+CONF = NM_DIR / "lan.json"
+PID = NM_DIR / "lan.pid"
+DEFAULT_PORT = 8080
+
+DEFAULT_PAGE = """<!doctype html>
+<html lang="zh"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>nm lanw</title>
+<style>body{font-family:system-ui;margin:0;padding:24px;background:#111;color:#eee}
+h1{font-size:20px}code{background:#222;padding:2px 6px;border-radius:4px}</style>
+</head><body>
+<h1>局域网已连通</h1>
+<p>还没有配置页面。在手机 Termux 里执行：</p>
+<p><code>nm lanw cd /sdcard/Download/index.html</code></p>
+<p>然后用电脑或别的手机访问这个地址即可。</p>
+</body></html>
+"""
+
+
+def load():
+    try:
+        return json.loads(CONF.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def save(cfg):
+    NM_DIR.mkdir(parents=True, exist_ok=True)
+    CONF.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def lan_ip():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("8.8.8.8", 80))
+        return s.getsockname()[0]
+    except Exception:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+def cmd_config(args):
+    if not args:
+        cfg = load()
+        html = cfg.get("html")
+        if html:
+            print("[lan] 当前页面: %s" % html)
+            print("[lan] 目录    : %s" % Path(html).parent)
+        else:
+            print("[lan] 还没配置页面，用: nm lanw cd /路径/页面.html")
+        print("[lan] 端口    : %s" % cfg.get("port", DEFAULT_PORT))
+        return 0
+
+    target = Path(args[0]).expanduser()
+    if not target.exists():
+        print("[lan] 文件不存在: %s" % target)
+        return 1
+    if target.is_dir():
+        print("[lan] 需要一个 .html 文件，不是目录: %s" % target)
+        return 1
+    if target.suffix.lower() not in (".html", ".htm"):
+        print("[lan] 建议用 .html 文件（当前: %s），仍然继续配置。" % target.suffix)
+    cfg = load()
+    cfg["html"] = str(target.resolve())
+    save(cfg)
+    print("[lan] 已配置页面: %s" % target.resolve())
+    print("[lan] 同目录下的图片/CSS/JS 会一起被访问到")
+    print("[lan] 启动服务: nm lanw")
+    return 0
+
+
+def cmd_port(args):
+    if not args:
+        print("[lan] 端口: %s" % load().get("port", DEFAULT_PORT))
+        return 0
+    try:
+        port = int(args[0])
+    except ValueError:
+        print("[lan] 端口需要数字")
+        return 1
+    if not (1 <= port <= 65535):
+        print("[lan] 端口范围 1-65535")
+        return 1
+    cfg = load()
+    cfg["port"] = port
+    save(cfg)
+    print("[lan] 端口已设为 %d" % port)
+    return 0
+
+
+def cmd_stop(args):
+    if not PID.exists():
+        print("[lan] 没有记录到正在运行的服务")
+        return 0
+    try:
+        pid = int(PID.read_text().strip())
+        os.kill(pid, signal.SIGTERM)
+        PID.unlink()
+        print("[lan] 已停止进程 %d" % pid)
+    except (ValueError, ProcessLookupError):
+        PID.unlink(missing_ok=True)
+        print("[lan] 进程已不在，清理记录")
+    except OSError as exc:
+        print("[lan] 停止失败: %s" % exc)
+        return 1
+    return 0
+
+
+def make_handler(root, html_name, relay):
+    class Handler(SimpleHTTPRequestHandler):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, directory=str(root), **kw)
+
+        def do_GET(self):
+            path = self.path.split("?")[0]
+            if path in ("/", "/index.html") and html_name:
+                super().do_GET()
+                return
+            super().do_GET()
+
+        def send_head(self):
+            path = self.path.split("?")[0]
+            if path in ("/", "/index.html") and html_name:
+                self.path = "/" + html_name
+            return super().send_head()
+
+        def log_message(self, fmt, *a):
+            print("  [%s] %s" % (time.strftime("%H:%M:%S"), fmt % a))
+
+        def list_directory(self, p):
+            # 页面不存在时给一个提示页，而不是目录列表
+            if html_name:
+                body = ("<html><body style='font-family:system-ui'><h3>404</h3>"
+                        "<p>没有这个文件。首页是 <code>%s</code></p></body></html>" % html_name)
+                self.send_response(404)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body.encode())))
+                self.end_headers()
+                import io
+                return io.BytesIO(body.encode())
+            return super().list_directory(p)
+
+    return Handler
+
+
+def cmd_serve(args):
+    cfg = load()
+    html = cfg.get("html")
+    port = cfg.get("port", DEFAULT_PORT)
+    for i, a in enumerate(args):
+        if a in ("--port", "-p") and i + 1 < len(args):
+            try:
+                port = int(args[i + 1])
+            except ValueError:
+                print("[lan] 端口需要数字")
+                return 1
+
+    if html and not Path(html).exists():
+        print("[lan] 配置的页面不见了: %s" % html)
+        print("[lan] 重新配置: nm lanw cd /路径/页面.html")
+        return 1
+
+    root = Path(html).parent if html else NM_DIR
+    html_name = Path(html).name if html else None
+    handler = make_handler(root, html_name, None)
+    try:
+        server = ThreadingHTTPServer(("0.0.0.0", port), handler)
+    except OSError as exc:
+        print("[lan] 端口 %d 起不来: %s" % (port, exc))
+        print("[lan] 换个端口: nm lanw --port 8081")
+        return 1
+
+    ip = lan_ip()
+    NM_DIR.mkdir(parents=True, exist_ok=True)
+    PID.write_text(str(os.getpid()))
+    print()
+    print("  ┌─────────────────────────────────┐")
+    print("  │ 局域网服务已启动                │")
+    print("  └─────────────────────────────────┘")
+    print("  手机本机: http://127.0.0.1:%d" % port)
+    print("  局域网  : http://%s:%d" % (ip, port))
+    if html_name:
+        print("  页面    : %s" % html_name)
+    else:
+        print("  页面    : 默认提示页（还没配置，用 nm lanw cd xx.html）")
+    print()
+    print("  同一 WiFi 下的电脑/手机浏览器打开上面「局域网」地址。")
+    print("  Ctrl+C 停止；或另开窗口执行 nm lanw stop。")
+    print()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n[lan] 已停止")
+    finally:
+        server.server_close()
+        PID.unlink(missing_ok=True)
+    return 0
+
+
+def cmd_url(args):
+    cfg = load()
+    port = cfg.get("port", DEFAULT_PORT)
+    print("http://%s:%d" % (lan_ip(), port))
+    return 0
+
+
+def main():
+    args = sys.argv[1:]
+    if not args:
+        return cmd_serve([])
+    head = args[0]
+    rest = args[1:]
+    if head in ("cd", "set", "config", "配置"):
+        return cmd_config(rest)
+    if head in ("port", "端口"):
+        return cmd_port(rest)
+    if head in ("stop", "停止"):
+        return cmd_stop(rest)
+    if head in ("url", "地址"):
+        return cmd_url(rest)
+    if head in ("--port", "-p", "start", "启动"):
+        return cmd_serve(args)
+    if head in ("-h", "--help", "help"):
+        print("用法:")
+        print("  nm lanw                       启动局域网服务")
+        print("  nm lanw cd /sdcard/xx.html    配置要显示的页面")
+        print("  nm lanw port 9000             改端口（默认 8080）")
+        print("  nm lanw url                   打印局域网地址")
+        print("  nm lanw stop                  停止服务")
+        return 0
+    print("[lan] 不认识的参数: %s" % head)
+    print("      nm lanw --help")
+    return 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except BrokenPipeError:
+        os._exit(0)
+    except KeyboardInterrupt:
+        print("\n[lan] 已停止")
+        sys.exit(0)'''
+
+PV_SRC = r'''#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""nm pv —— 权限申请 + 终端内显示图片/视频（由 install1.py 生成）"""
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+NM_DIR = "@NM_DIR@"
+
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".heic", ".avif"}
+VIDEO_EXT = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".3gp", ".m4v", ".ts"}
+
+RESET = "\x1b[0m"
+CLEAR_DOWN = "\x1b[0J"
+
+
+def which(name):
+    return shutil.which(name)
+
+
+def is_termux():
+    return "com.termux" in os.environ.get("PREFIX", "") or Path(
+        "/data/data/com.termux/files/usr").is_dir()
+
+
+def run(cmd, quiet=False):
+    try:
+        return subprocess.run(cmd, stdout=subprocess.DEVNULL if quiet else None,
+                              stderr=subprocess.DEVNULL if quiet else None,
+                              timeout=180)
+    except Exception as exc:
+        if not quiet:
+            print("[pv] 执行 %s 失败: %s" % (cmd[0], exc))
+        return None
+
+
+def term_size():
+    try:
+        size = shutil.get_terminal_size((60, 24))
+    except OSError:
+        return 60, 24
+    return size.columns, size.lines
+
+
+# ---------------- 权限 ----------------
+
+def cmd_perm(args):
+    print("[pv] 申请权限")
+    if not is_termux():
+        print("  ! 当前不是 Termux 环境，Android 权限只能在那里申请。")
+        print("  ! 在手机 Termux 里执行：nm pv al")
+        return 1
+
+    results = []
+
+    # 1) 存储 / 图片 / 视频
+    setup = which("termux-setup-storage")
+    if setup:
+        print("  1/2 存储（照片、视频、文件）——手机可能弹窗，请点允许")
+        run([setup])
+        shared = Path(os.environ.get("HOME", "")) / "storage" / "shared"
+        results.append(("存储", "已授权" if shared.exists() else "未授权（可重跑 nm pv al）"))
+    else:
+        results.append(("存储", "缺少 termux-setup-storage（无 termux-tools）"))
+
+    # 2) 摄像头
+    cam = which("termux-camera-info")
+    if cam:
+        print("  2/2 摄像头 —— 手机可能弹窗，请点允许")
+        run([cam], quiet=True)
+        results.append(("摄像头", "已申请（首次会弹窗）"))
+    else:
+        results.append(("摄像头", "缺 termux-api：pkg install termux-api，并装 Termux:API 应用"))
+
+    print()
+    print("  权限状态")
+    print("  ┌────────────────────┐")
+    for name, state in results:
+        print("  │ %-6s %s" % (name, state))
+    print("  └────────────────────┘")
+    print()
+    print("  提示：系统设置 → 应用 → Termux / Termux:API 里也能看到权限开关。")
+    return 0
+
+
+# ---------------- 显示 ----------------
+
+class Screen:
+    def __init__(self):
+        self.drawn = 0
+
+    def draw(self, lines):
+        if self.drawn:
+            sys.stdout.write("\x1b[%dA" % self.drawn)
+        sys.stdout.write("\n".join(lines) + "\n")
+        sys.stdout.flush()
+        self.drawn = len(lines)
+
+    def erase(self):
+        if self.drawn:
+            sys.stdout.write("\x1b[%dA" % self.drawn + CLEAR_DOWN)
+            sys.stdout.flush()
+            self.drawn = 0
+
+
+def probe(path):
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=width,height", "-of", "csv=p=0", str(path)],
+            capture_output=True, text=True, timeout=60).stdout.strip()
+        w, h = out.splitlines()[0].split(",")[:2]
+        return int(w), int(h)
+    except Exception:
+        return None
+
+
+def render(buf, width, height):
+    lines = []
+    for y in range(0, height, 2):
+        row = []
+        last = None
+        for x in range(width):
+            i = (y * width + x) * 3
+            r1, g1, b1 = buf[i], buf[i + 1], buf[i + 2]
+            if y + 1 < height:
+                j = ((y + 1) * width + x) * 3
+                r2, g2, b2 = buf[j], buf[j + 1], buf[j + 2]
+            else:
+                r2, g2, b2 = r1, g1, b1
+            pair = (r1, g1, b1, r2, g2, b2)
+            if pair != last:
+                row.append("\x1b[38;2;%d;%d;%dm\x1b[48;2;%d;%d;%dm" % pair)
+                last = pair
+            row.append("▀")
+        row.append(RESET)
+        lines.append("".join(row))
+    return lines
+
+
+def ffmpeg_cmd(path, width, height, fps=None, single=False):
+    cmd = ["ffmpeg", "-v", "error", "-i", str(path)]
+    vf = "scale=%d:%d:flags=area" % (width, height)
+    if fps:
+        vf = "fps=%s," % fps + vf
+    cmd += ["-vf", vf]
+    if single:
+        cmd += ["-frames:v", "1"]
+    cmd += ["-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    return cmd
+
+
+def fit(path, opts):
+    probed = probe(path)
+    cols, rows = term_size()
+    width = opts["width"] or min(cols - 2, 60)
+    if width < 8:
+        width = 8
+    if probed:
+        pw, ph = probed
+        height = max(2, int(round(width * ph / float(pw) / 2.0)))
+    else:
+        height = max(2, width // 2)
+    height += height % 2
+    max_h = max(2, rows - 2)
+    if height > max_h:
+        height = max_h - (max_h % 2)
+        width = max(8, int(round(height * 2.0 * (probed[0] / float(probed[1]))))) if probed else width
+        height += height % 2
+    return width, height
+
+
+def show_image(path, opts):
+    width, height = fit(path, opts)
+    proc = subprocess.run(ffmpeg_cmd(path, width, height, single=True),
+                          capture_output=True, timeout=120)
+    need = width * height * 3
+    if len(proc.stdout) < need:
+        print("[pv] 解码失败：%s" % (proc.stderr.decode("utf-8", "replace").strip()[:200] or "ffmpeg 无输出"))
+        return 1
+    screen = Screen()
+    screen.draw(render(proc.stdout[:need], width, height))
+    if opts["keep"]:
+        return 0
+    hold = opts["hold"]
+    try:
+        time.sleep(hold)
+    except KeyboardInterrupt:
+        pass
+    screen.erase()
+    return 0
+
+
+def show_video(path, opts):
+    width, height = fit(path, opts)
+    fps = opts["fps"]
+    limit = opts["limit"]
+    cmd = ffmpeg_cmd(path, width, height, fps=fps)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    need = width * height * 3
+    screen = Screen()
+    interval = 1.0 / fps
+    start = time.time()
+    played = 0
+    try:
+        while True:
+            buf = proc.stdout.read(need)
+            if not buf or len(buf) < need:
+                break
+            screen.draw(render(buf, width, height))
+            played += 1
+            if limit and played / fps >= limit:
+                break
+            target = start + played * interval
+            delay = target - time.time()
+            if delay > 0:
+                time.sleep(delay)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    if not opts["keep"]:
+        screen.erase()
+    return 0
+
+
+def open_external(path):
+    for name in ("termux-open", "xdg-open", "gio"):
+        exe = which(name)
+        if not exe:
+            continue
+        cmd = [exe, str(path)] if name != "gio" else [exe, "open", str(path)]
+        rc = subprocess.call(cmd)
+        return rc == 0
+    print("[pv] 没有可用的外部查看器（termux-open / xdg-open）")
+    return False
+
+
+def cmd_display(args):
+    opts = {"open": False, "keep": False, "hold": 3.0, "fps": 10, "width": 0, "limit": 0}
+    files = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("cd", "open", "--cd"):
+            i += 1
+            continue
+        if a in ("--open", "-o"):
+            opts["open"] = True
+        elif a in ("--keep", "-k"):
+            opts["keep"] = True
+        elif a in ("--hold", "-h"):
+            i += 1
+            try:
+                opts["hold"] = float(args[i])
+            except (IndexError, ValueError):
+                print("[pv] --hold 需要一个秒数")
+                return 1
+        elif a in ("--fps", "-f"):
+            i += 1
+            try:
+                opts["fps"] = max(1, min(30, int(float(args[i]))))
+            except (IndexError, ValueError):
+                print("[pv] --fps 需要一个数字")
+                return 1
+        elif a in ("--width", "-w"):
+            i += 1
+            try:
+                opts["width"] = int(args[i])
+            except (IndexError, ValueError):
+                print("[pv] --width 需要一个数字")
+                return 1
+        elif a in ("--limit", "-l"):
+            i += 1
+            try:
+                opts["limit"] = float(args[i])
+            except (IndexError, ValueError):
+                print("[pv] --limit 需要一个秒数")
+                return 1
+        else:
+            files.append(a)
+        i += 1
+
+    if not files:
+        print("用法: nm pv dp cd /路径/图片 或 视频 [--hold 秒] [--fps 帧率] [--open] [--keep]")
+        return 1
+    path = Path(files[0]).expanduser()
+    if not path.exists():
+        print("[pv] 文件不存在: %s" % path)
+        return 1
+    if not path.is_file():
+        print("[pv] 不是文件: %s" % path)
+        return 1
+
+    ext = path.suffix.lower()
+    is_img = ext in IMAGE_EXT
+    is_vid = ext in VIDEO_EXT
+    if not (is_img or is_vid):
+        print("[pv] 不认识的文件类型: %s（支持图片 %s / 视频 %s）" %
+              (ext, " ".join(sorted(IMAGE_EXT)), " ".join(sorted(VIDEO_EXT))))
+        return 1
+
+    have_ffmpeg = which("ffmpeg") and which("ffprobe")
+    if opts["open"] or not have_ffmpeg:
+        if not have_ffmpeg and not opts["open"]:
+            print("[pv] 没装 ffmpeg，改用系统查看器。")
+            print("     想在终端里显示：pkg install ffmpeg")
+        return 0 if open_external(path) else 1
+
+    if is_img:
+        return show_image(path, opts)
+    return show_video(path, opts)
+
+
+def main():
+    args = sys.argv[1:]
+    if not args:
+        print("用法:")
+        print("  nm pv al                     申请摄像头 / 存储（图片视频）权限")
+        print("  nm pv dp cd /路径/图片.png   在终端里显示图片（显示完自动清除）")
+        print("  nm pv dp cd /路径/视频.mp4   在终端里播放视频（播完自动清除）")
+        return 1
+    head = args[0]
+    rest = args[1:]
+    if head in ("al", "all", "perm", "权限"):
+        return cmd_perm(rest)
+    if head in ("dp", "show", "play", "显示"):
+        return cmd_display(rest)
+    print("[pv] 不认识的子命令: %s" % head)
+    print("     可用: al、dp")
+    return 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except BrokenPipeError:
+        os._exit(0)
+    except KeyboardInterrupt:
+        sys.exit(0)'''
 
 UPDATE_SRC = r'''#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
@@ -1144,6 +1772,20 @@ def install_nm():
     UPDATE_PY.write_text(script_update, encoding="utf-8")
     UPDATE_PY.chmod(0o755)
     print(f"[OK] 更新器: {UPDATE_PY}")
+
+    script_lan = LAN_SRC
+    for token, value in tokens.items():
+        script_lan = script_lan.replace(token, value)
+    LAN_PY.write_text(script_lan, encoding="utf-8")
+    LAN_PY.chmod(0o755)
+    print(f"[OK] 局域网服务: {LAN_PY}")
+
+    script_pv = PV_SRC
+    for token, value in tokens.items():
+        script_pv = script_pv.replace(token, value)
+    PV_PY.write_text(script_pv, encoding="utf-8")
+    PV_PY.chmod(0o755)
+    print(f"[OK] 图片视频: {PV_PY}")
 
     install_self()
     write_version()
