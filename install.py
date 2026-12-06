@@ -32,7 +32,7 @@ NM_RUNNER = BIN_DIR / "nm"
 NM_INSTALLER = NM_DIR / "install.py"
 NEWFILE_PY = NM_DIR / "newfile.py"
 VERSION_FILE = NM_DIR / "version.txt"
-CURRENT_VERSION = "1.3.0"
+CURRENT_VERSION = "1.3.1"
 
 # 换成你自己的远程地址
 REMOTE_VERSION_URL = "https://raw.githubusercontent.com/NOSLEEP468/nm-lang/main/version.txt"
@@ -127,6 +127,15 @@ check_update() {
   # 先校验是不是合法 Python，避免执行半截文件/错误页面
   if ! "$PY" -m py_compile "$TMP" >/dev/null 2>&1; then
     echo "[ctv] 下载内容不是有效的 Python 脚本，已放弃更新。"
+    rm -f "$TMP"
+    return 1
+  fi
+  # raw 的 CDN 会缓存约 5 分钟，刚推送的版本可能还取不到；
+  # 若文件里的版本与远端公布的不一致，宁可放弃也不装错版本。
+  GOT_VER=$(grep -m1 '^CURRENT_VERSION = "' "$TMP" 2>/dev/null | sed 's/.*"\([^"]*\)".*/\1/')
+  if [ -n "$GOT_VER" ] && [ "$GOT_VER" != "$REMOTE_VER" ]; then
+    echo "[ctv] 下载到的是 $GOT_VER，远端公布的是 $REMOTE_VER，可能 CDN 还没刷新。"
+    echo "[ctv] 已放弃本次更新，过几分钟再执行 nm ctv。"
     rm -f "$TMP"
     return 1
   fi
