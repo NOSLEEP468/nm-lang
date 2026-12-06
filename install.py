@@ -32,7 +32,7 @@ NM_RUNNER = BIN_DIR / "nm"
 NM_INSTALLER = NM_DIR / "install.py"
 NEWFILE_PY = NM_DIR / "newfile.py"
 VERSION_FILE = NM_DIR / "version.txt"
-CURRENT_VERSION = "1.2.0"
+CURRENT_VERSION = "1.3.0"
 
 # 换成你自己的远程地址
 REMOTE_VERSION_URL = "https://raw.githubusercontent.com/NOSLEEP468/nm-lang/main/version.txt"
@@ -101,7 +101,7 @@ check_update() {
     return 1
   fi
   command -v curl >/dev/null 2>&1 || { echo "[ctv] 缺少 curl，请先 pkg install curl"; return 1; }
-  REMOTE_VER=$(curl -fsSL --max-time 20 "$VURL" 2>/dev/null | tr -d '\r\n ')
+  REMOTE_VER=$(curl -fsSL --max-time 20 "$VURL?u=$(date +%s)" 2>/dev/null | tr -d '\r\n ')
   if [ -z "$REMOTE_VER" ]; then
     echo "[ctv] 无法获取远程版本，请检查网络或地址。"
     return 1
@@ -119,7 +119,7 @@ check_update() {
   echo "[ctv] 发现新版本，开始自动更新..."
   need_py || return 1
   TMP=$(mktemp) || { echo "[ctv] 无法创建临时文件"; return 1; }
-  if ! curl -fsSL --max-time 180 "$IURL" -o "$TMP"; then
+  if ! curl -fsSL --max-time 180 "$IURL?u=$(date +%s)" -o "$TMP"; then
     echo "[ctv] 下载更新失败。"
     rm -f "$TMP"
     return 1
