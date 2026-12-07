@@ -24,6 +24,14 @@ python install.py     # 选 4 全部安装
 source ~/.bashrc
 ```
 
+> 想把它叫 `nm_install.py` 也行，存成什么名字不影响使用：
+> ```bash
+> curl -fsSLO https://raw.githubusercontent.com/NOSLEEP468/nm-lang/main/install.py
+> mv install.py nm_install.py && python nm_install.py
+> ```
+> 仓库和 Release 里固定叫 `install.py`，是因为 `nm ctv` 按这个名字下载新版；
+> 改名会让已经在用的手机更新时 404，所以这里不动。
+
 ## 用法
 
 ```bash
@@ -150,7 +158,8 @@ python ~/.nm/releases.py install v1.4.0
 
 | 版本 | 内容 |
 |---|---|
-| **v1.4.5**（最新） | 新增 `nm lanw` 局域网网页、`nm pv` 权限申请与终端内看图看视频 |
+| **v1.4.6**（最新） | 安装器脚本名统一为 `nm_install.py` |
+| v1.4.5 | 新增 `nm lanw` 局域网网页、`nm pv` 权限申请与终端内看图看视频 |
 | v1.4.2 | `nm ctv` 换成动画版：转地球检查版本 → 告示牌 → 进度条 → 绿色「更新完成」 |
 | v1.4.1 | 版本不存在时给出可用版本列表；4xx 不再无谓重试 |
 | v1.4.0 | 新增 `nm versions` 列版本、`nm install v1.2.0` 一键切换 |

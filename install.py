@@ -2,10 +2,13 @@
 # -*- coding: utf-8 -*-
 """
 自制语言编程环境 - Termux 安装器
-运行: python install1.py（或 install.py）
+运行: python nm_install.py
 仓库: https://github.com/NOSLEEP468/nm-lang
 
-v1.1.0 修复清单
+仓库和 Release 里的文件名是 install.py（nm ctv 按这个名字下载），
+本地叫 nm_install.py 也一样能用，改个名不影响。
+
+历史修复（v1.1.0 起）
  1. ensure_dirs 不再每次都把 version.txt 覆盖成当前版本（否则在线更新后版本号被打回旧值）
  2. 安装器把自己复制到 ~/.nm/install.py，修好原本必然失败的 nm install
  3. bash / python 路径改为安装时探测，不再硬编码 Termux 路径
@@ -36,7 +39,7 @@ UPDATE_PY = NM_DIR / "update.py"
 LAN_PY = NM_DIR / "lan.py"
 PV_PY = NM_DIR / "pv.py"
 VERSION_FILE = NM_DIR / "version.txt"
-CURRENT_VERSION = "1.4.5"
+CURRENT_VERSION = "1.4.6"
 
 # 换成你自己的远程地址
 REMOTE_VERSION_URL = "https://raw.githubusercontent.com/NOSLEEP468/nm-lang/main/version.txt"
@@ -49,7 +52,7 @@ RELEASES_API_URL = "https://api.github.com/repos/NOSLEEP468/nm-lang/releases"
 RELEASES_DOWNLOAD_URL = "https://github.com/NOSLEEP468/nm-lang/releases/download"
 
 NM_TEMPLATE = r'''#!@BASH@
-# nm - 自制语言运行器（由 install1.py 生成）
+# nm - 自制语言运行器（由 nm_install.py 生成）
 
 NM_DIR="@NM_DIR@"
 LANG_DIR="@LANG_DIR@"
@@ -270,7 +273,7 @@ if __name__ == "__main__":
 
 LAN_SRC = r'''#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""nm lanw —— 在局域网里用手机对外提供网页（由 install1.py 生成）"""
+"""nm lanw —— 在局域网里用手机对外提供网页（由 nm_install.py 生成）"""
 import json
 import os
 import signal
@@ -534,7 +537,7 @@ if __name__ == "__main__":
 
 PV_SRC = r'''#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""nm pv —— 权限申请 + 终端内显示图片/视频（由 install1.py 生成）"""
+"""nm pv —— 权限申请 + 终端内显示图片/视频（由 nm_install.py 生成）"""
 import os
 import shutil
 import subprocess
@@ -881,7 +884,7 @@ if __name__ == "__main__":
 
 UPDATE_SRC = r'''#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""nm ctv —— 带动画的自动更新（由 install1.py 生成）"""
+"""nm ctv —— 带动画的自动更新（由 nm_install.py 生成）"""
 import os
 import re
 import subprocess
@@ -1079,7 +1082,7 @@ def main():
 
     if not CONFIGURED:
         say(paint("  ✘ 还没配置远程更新地址", "red"))
-        say("    改 install1.py 顶部的 REMOTE_VERSION_URL / REMOTE_UPDATE_URL，")
+        say("    改 nm_install.py 顶部的 REMOTE_VERSION_URL / REMOTE_UPDATE_URL，")
         say("    或设置镜像：export NM_UPDATE_BASE=https://你的镜像地址")
         return 1
 
@@ -1184,7 +1187,7 @@ if __name__ == "__main__":
 
 RELEASES_SRC = r'''#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""nm versions / nm install <版本> 的实现（由 install1.py 生成）"""
+"""nm versions / nm install <版本> 的实现（由 nm_install.py 生成）"""
 import json
 import os
 import re
