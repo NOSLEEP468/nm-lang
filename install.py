@@ -38,8 +38,9 @@ RELEASES_PY = NM_DIR / "releases.py"
 UPDATE_PY = NM_DIR / "update.py"
 LAN_PY = NM_DIR / "lan.py"
 PV_PY = NM_DIR / "pv.py"
+RM_PY = NM_DIR / "rm.py"
 VERSION_FILE = NM_DIR / "version.txt"
-CURRENT_VERSION = "1.4.6"
+CURRENT_VERSION = "1.4.7"
 
 # 换成你自己的远程地址
 REMOTE_VERSION_URL = "https://raw.githubusercontent.com/NOSLEEP468/nm-lang/main/version.txt"
@@ -72,6 +73,9 @@ usage() {
   echo "  nm pv al                       申请摄像头 / 存储权限"
   echo "  nm pv dp cd x.jpg              终端里显示图片（看完即消失）"
   echo "  nm pv dp cd x.mp4              终端里播放视频（播完即消失）"
+  echo "  nm rm                          卸载 nm"
+  echo "  nm rm 文件                     删除当前目录的文件"
+  echo "  nm rm cd /路径/文件            删除指定路径的文件"
   echo "  nm versions                    列出所有已发布版本"
   echo "  nm install                     进入安装模式"
   echo "  nm install v1.2.0              切换到指定版本"
@@ -147,6 +151,11 @@ case "$1" in
     shift
     need_py || exit 1
     exec "$PY" "$NM_DIR/pv.py" "$@"
+    ;;
+  rm)
+    shift
+    need_py || exit 1
+    exec "$PY" "$NM_DIR/rm.py" "$@"
     ;;
   versions|ver|list)
     need_py || exit 1
@@ -534,6 +543,179 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         print("\n[lan] 已停止")
         sys.exit(0)'''
+
+RM_SRC = r'''#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""nm rm —— 删除文件 / 卸载 nm（由 nm_install.py 生成）"""
+import os
+import shutil
+import sys
+import time
+from pathlib import Path
+
+NM_DIR = Path("@NM_DIR@")
+HOME = Path.home()
+BIN_NM = HOME / ".local" / "bin" / "nm"
+BASHRC = HOME / ".bashrc"
+
+
+def human(n):
+    f = float(n)
+    for unit in ("B", "KB", "MB", "GB"):
+        if f < 1024 or unit == "GB":
+            return ("%d %s" % (f, unit)) if unit == "B" else ("%.1f %s" % (f, unit))
+        f /= 1024.0
+
+
+def confirm(text):
+    try:
+        return input(text).strip().lower() in ("y", "yes", "是", "确认")
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+
+
+def protected(path):
+    """返回拒绝理由，没问题是 None"""
+    try:
+        real = path.resolve()
+    except OSError:
+        real = path
+    if real == Path("/"):
+        return "这是根目录"
+    if real == HOME:
+        return "这是你的主目录"
+    if real == NM_DIR or NM_DIR in real.parents:
+        return "这是 nm 自己的目录，卸载请直接用 nm rm（不带参数）"
+    if real == BIN_NM:
+        return "这是 nm 命令本体，卸载请直接用 nm rm"
+    if real == BASHRC:
+        return "这是 shell 配置文件，不给删"
+    return None
+
+
+def uninstall(assume_yes):
+    targets = []
+    if NM_DIR.exists():
+        size = sum(f.stat().st_size for f in NM_DIR.rglob("*") if f.is_file())
+        targets.append(("目录 %s" % NM_DIR, size))
+    if BIN_NM.exists() or BIN_NM.is_symlink():
+        targets.append(("命令 %s" % BIN_NM, BIN_NM.stat().st_size if BIN_NM.exists() else 0))
+    rc_line = 'export PATH="%s:$PATH"' % (HOME / ".local" / "bin")
+
+    print("[rm] 将要卸载 nm：")
+    if not targets:
+        print("     （没找到已安装的文件，可能已经卸过了）")
+    for name, size in targets:
+        print("     - %s  (%s)" % (name, human(size)))
+    print("     - 从 ~/.bashrc 里删掉 PATH 那行")
+    print()
+    print("     你自己写的 .nm 脚本、用 nm new 创建的文件不会动。")
+    if not targets:
+        return 0
+    if not assume_yes and not confirm("     确认卸载？输入 y 继续 [y/N] "):
+        print("[rm] 已取消")
+        return 1
+
+    if NM_DIR.exists():
+        shutil.rmtree(NM_DIR, ignore_errors=True)
+    for p in (BIN_NM,):
+        try:
+            if p.is_symlink() or p.exists():
+                p.unlink()
+        except OSError as exc:
+            print("[rm] 删除 %s 失败: %s" % (p, exc))
+    if BASHRC.exists():
+        try:
+            lines = BASHRC.read_text(encoding="utf-8", errors="replace").splitlines(True)
+            kept = [ln for ln in lines if ln.strip() != rc_line]
+            if len(kept) != len(lines):
+                BASHRC.write_text("".join(kept), encoding="utf-8")
+                print("[rm] 已从 ~/.bashrc 移除 PATH 配置")
+        except OSError as exc:
+            print("[rm] 修改 ~/.bashrc 失败: %s（可手动删掉那行）" % exc)
+
+    print()
+    print("[rm] 已卸载。新开一个终端后 nm 命令就不存在了。")
+    print("[rm] 想重装：跑一次安装器，或 nm-lang（npm 版）")
+    return 0
+
+
+def delete_files(paths, assume_yes, dry):
+    if not paths:
+        print("用法: nm rm 文件...  或  nm rm cd /路径/文件")
+        return 1
+
+    ok = 0
+    for raw in paths:
+        path = Path(raw).expanduser().absolute()
+        if not path.exists() and not path.is_symlink():
+            print("[rm] 不存在: %s" % path)
+            continue
+        reason = protected(path)
+        if reason:
+            print("[rm] 拒绝删除 %s：%s" % (path, reason))
+            continue
+        if path.is_dir() and not path.is_symlink():
+            print("[rm] 跳过目录: %s（nm rm 只删文件）" % path)
+            continue
+
+        try:
+            size = path.lstat().st_size
+            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(path.lstat().st_mtime))
+        except OSError as exc:
+            print("[rm] 读不到 %s: %s" % (path, exc))
+            continue
+
+        tag = "（符号链接）" if path.is_symlink() else ""
+        if dry:
+            print("[rm] 会删除 %s  %s  %s%s" % (path, human(size), when, tag))
+            ok += 1
+            continue
+        if not assume_yes and not confirm("[rm] 删除 %s  %s  %s%s ? [y/N] " % (path, human(size), when, tag)):
+            print("[rm] 已跳过")
+            continue
+        try:
+            path.unlink()
+            print("[rm] 已删除 %s" % path)
+            ok += 1
+        except OSError as exc:
+            print("[rm] 删除失败 %s: %s" % (path, exc))
+
+    print()
+    print("[rm] 完成，处理了 %d 个文件%s" % (ok, "（预演，没有真删）" if dry else ""))
+    return 0 if ok else 1
+
+
+def main():
+    args = sys.argv[1:]
+    assume_yes = False
+    dry = False
+    files = []
+    for a in args:
+        if a in ("-y", "--yes", "-f", "--force"):
+            assume_yes = True
+        elif a in ("-n", "--dry-run"):
+            dry = True
+        elif a in ("cd", "--cd"):
+            continue
+        else:
+            files.append(a)
+
+    if not files:
+        if args and any(a not in ("-y", "--yes", "-f", "--force", "-n", "--dry-run") for a in args):
+            print("用法: nm rm 文件...  或  nm rm cd /路径/文件")
+            return 1
+        return uninstall(assume_yes)
+    return delete_files(files, assume_yes, dry)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        print()
+        sys.exit(1)'''
 
 PV_SRC = r'''#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
@@ -1789,6 +1971,13 @@ def install_nm():
     PV_PY.write_text(script_pv, encoding="utf-8")
     PV_PY.chmod(0o755)
     print(f"[OK] 图片视频: {PV_PY}")
+
+    script_rm = RM_SRC
+    for token, value in tokens.items():
+        script_rm = script_rm.replace(token, value)
+    RM_PY.write_text(script_rm, encoding="utf-8")
+    RM_PY.chmod(0o755)
+    print(f"[OK] 删除工具: {RM_PY}")
 
     install_self()
     write_version()

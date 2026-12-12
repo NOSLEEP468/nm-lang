@@ -143,6 +143,24 @@ nm pv dp cd /sdcard/Download/a.mp4    # 终端里播放视频，播完自动清�
 - 视频 `--fps 12` 调帧率、`--limit 20` 只放 20 秒
 - 需要 ffmpeg：`pkg install ffmpeg`；没装会自动退回系统查看器
 
+## 删除与卸载 `nm rm`
+
+```bash
+nm rm 文件.txt             # 删当前目录的文件（会问一次）
+nm rm cd /sdcard/DCIM/x.jpg  # 删指定路径的文件
+nm rm -y 文件.txt           # 跳过确认
+nm rm -n 文件.txt           # 只显示会删什么，不真删
+nm rm                       # 卸载 nm 本身
+```
+
+安全规则：
+
+- **只删文件**，遇到目录直接拒绝
+- `/`、家目录、`~/.nm`、`nm` 命令本体、`~/.bashrc` 一律拒绝删除
+- 默认逐条确认，删除前显示大小和修改时间
+- 卸载会删 `~/.nm`、`~/.local/bin/nm`，并清掉 `~/.bashrc` 里那行 PATH；
+  你写的 `.nm` 脚本和 `nm new` 生成的文件不动
+
 ## 版本切换
 
 ```bash
@@ -166,7 +184,8 @@ python ~/.nm/releases.py install v1.4.0
 
 | 版本 | 内容 |
 |---|---|
-| **v1.4.6**（最新） | 安装器脚本名统一为 `nm_install.py` |
+| **v1.4.7**（最新） | 新增 `nm rm`：删文件 / 卸载 nm |
+| v1.4.6 | 安装器脚本名统一为 `nm_install.py` |
 | v1.4.5 | 新增 `nm lanw` 局域网网页、`nm pv` 权限申请与终端内看图看视频 |
 | v1.4.2 | `nm ctv` 换成动画版：转地球检查版本 → 告示牌 → 进度条 → 绿色「更新完成」 |
 | v1.4.1 | 版本不存在时给出可用版本列表；4xx 不再无谓重试 |
