@@ -19,9 +19,13 @@ nm --version
 
 ```bash
 npm i -g nm-lang
-nm-lang            # 同样的安装流程
-nm-lang doctor     # 检查 python / 安装状态
+nm-lang            # 没装过就安装；装过了就检查更新（等价 nm ctv）
+nm-lang install    # 用包内自带的安装器重装
+nm-lang doctor     # 看 python / nm 版本 / npm 包版本
 ```
+
+> `nm-lang` 的行为是「装 / 更新」，所以不用每次手动 `npm i -g nm-lang@latest`；
+> 真正决定装哪一版的是仓库里的 `version.txt`，不是 npm 包版本。
 
 ## 手动安装
 
