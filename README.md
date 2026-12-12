@@ -15,6 +15,14 @@ nm --version
 
 装完就有 `nm` 命令了。
 
+也用 npm 装（需要先 `pkg install nodejs`）：
+
+```bash
+npm i -g nm-lang
+nm-lang            # 同样的安装流程
+nm-lang doctor     # 检查 python / 安装状态
+```
+
 ## 手动安装
 
 ```bash
